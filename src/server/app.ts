@@ -3,7 +3,9 @@ import {
   assertDatabaseConfigured,
   checkDatabaseHealth,
   getDatabaseConnectionMetadata,
+  isDatabaseConfigured,
 } from '../db/index.js';
+import { DEFAULT_PUBLIC_SITE_BUNDLE } from '../data/defaultSiteData.js';
 import {
   createFaqRecord,
   createGalleryRecord,
@@ -110,12 +112,13 @@ export async function injectSeoIntoHtml(
 ): Promise<string> {
   const baseUrl = resolveBaseUrl(req);
   const pathname = req.path || '/';
-  let bundle = null;
-  try {
-    assertDatabaseConfigured();
-    bundle = await getPublicSiteBundle();
-  } catch {
-    bundle = null;
+  let bundle = DEFAULT_PUBLIC_SITE_BUNDLE;
+  if (isDatabaseConfigured()) {
+    try {
+      bundle = await getPublicSiteBundle();
+    } catch {
+      bundle = DEFAULT_PUBLIC_SITE_BUNDLE;
+    }
   }
 
   const meta = buildSeoMetadata(baseUrl, pathname, bundle);
@@ -237,9 +240,22 @@ function slugify(value: string): string {
   return `${base || 'item'}-${Date.now().toString(36)}`;
 }
 
-// Health endpoint with live PostgreSQL and schema check
+// Health endpoint with live PostgreSQL and schema check (non-blocking when running frontend-only)
 app.get('/api/health', async (_req, res) => {
   const meta = getDatabaseConnectionMetadata();
+
+  if (!isDatabaseConfigured()) {
+    return res.json({
+      status: 'ok',
+      mode: 'frontend_preview',
+      databaseMode: meta.mode,
+      isLocal: meta.isLocal,
+      sslEnabled: meta.sslEnabled,
+      poolMax: meta.poolMax,
+      databaseConnected: false,
+      schemaReady: false,
+    });
+  }
 
   try {
     const health = await checkDatabaseHealth();
@@ -249,9 +265,10 @@ app.get('/api/health', async (_req, res) => {
         (!health.schemaReady
           ? 'Connected to PostgreSQL, but database schema tables (e.g. site_settings) are missing. Run db/schema_and_seed.sql.'
           : 'Database health check failed.');
-      console.error('GET /api/health failed:', message);
-      return res.status(500).json({
-        status: 'error',
+      console.warn('GET /api/health degraded (using static fallback):', message);
+      return res.json({
+        status: 'degraded',
+        mode: 'frontend_preview',
         databaseMode: meta.mode,
         isLocal: meta.isLocal,
         sslEnabled: meta.sslEnabled,
@@ -264,6 +281,7 @@ app.get('/api/health', async (_req, res) => {
 
     return res.json({
       status: 'ok',
+      mode: 'database',
       databaseMode: meta.mode,
       isLocal: meta.isLocal,
       sslEnabled: meta.sslEnabled,
@@ -272,9 +290,10 @@ app.get('/api/health', async (_req, res) => {
       schemaReady: true,
     });
   } catch (error: unknown) {
-    console.error('GET /api/health unexpected error:', error);
-    return res.status(500).json({
-      status: 'error',
+    console.warn('GET /api/health degraded (using static fallback):', error);
+    return res.json({
+      status: 'degraded',
+      mode: 'frontend_preview',
       databaseMode: meta.mode,
       isLocal: meta.isLocal,
       sslEnabled: meta.sslEnabled,
@@ -311,15 +330,16 @@ app.get('/sitemap.xml', async (req, res) => {
   try {
     const baseUrl = resolveBaseUrl(req);
     let lastMod = new Date().toISOString().slice(0, 10);
-    try {
-      assertDatabaseConfigured();
-      const bundle = await getPublicSiteBundle();
-      const latestNewsDate = bundle.news[0]?.publishedAt;
-      if (latestNewsDate && /^\d{4}-\d{2}-\d{2}$/.test(latestNewsDate)) {
-        lastMod = latestNewsDate;
+    if (isDatabaseConfigured()) {
+      try {
+        const bundle = await getPublicSiteBundle();
+        const latestNewsDate = bundle.news[0]?.publishedAt;
+        if (latestNewsDate && /^\d{4}-\d{2}-\d{2}$/.test(latestNewsDate)) {
+          lastMod = latestNewsDate;
+        }
+      } catch (error: unknown) {
+        console.warn('GET /sitemap.xml database fallback warning:', error);
       }
-    } catch (error: unknown) {
-      console.error('GET /sitemap.xml database fallback warning:', error);
     }
 
     const urls = [
@@ -366,17 +386,21 @@ ${urls
   }
 });
 
-// Public site data
+// Public site data (serves live DB when configured, falls back to static bundle otherwise)
 app.get('/api/site-data', async (_req, res) => {
+  if (!isDatabaseConfigured()) {
+    return res.json(DEFAULT_PUBLIC_SITE_BUNDLE);
+  }
+
   try {
-    assertDatabaseConfigured();
     const bundle = await getPublicSiteBundle();
-    res.json(bundle);
+    return res.json(bundle);
   } catch (error: unknown) {
-    console.error('GET /api/site-data error:', error);
-    res.status(500).json({
-      error: formatApiError(error, 'Unable to load website content.'),
-    });
+    console.warn(
+      'GET /api/site-data falling back to static site data (database unavailable):',
+      formatApiError(error, 'Database unavailable')
+    );
+    return res.json(DEFAULT_PUBLIC_SITE_BUNDLE);
   }
 });
 
@@ -423,6 +447,15 @@ app.post('/api/inquiries', async (req, res) => {
       .json({ error: 'Please include brief project details (at least 10 characters).' });
   }
 
+  if (!isDatabaseConfigured()) {
+    return res.status(202).json({
+      id: Date.now(),
+      status: 'preview',
+      persisted: false,
+      createdAt: new Date().toISOString(),
+    });
+  }
+
   try {
     assertDatabaseConfigured();
     const created = await createInquiryRecord({
@@ -439,12 +472,16 @@ app.post('/api/inquiries', async (req, res) => {
     res.status(201).json({
       id: created.id,
       status: created.status,
+      persisted: true,
       createdAt: created.createdAt,
     });
   } catch (error: unknown) {
-    console.error('POST /api/inquiries error:', error);
-    res.status(500).json({
-      error: formatApiError(error, 'Unable to submit inquiry.'),
+    console.warn('POST /api/inquiries database unavailable, returning preview acknowledgement:', error);
+    res.status(202).json({
+      id: Date.now(),
+      status: 'preview',
+      persisted: false,
+      createdAt: new Date().toISOString(),
     });
   }
 });

@@ -90,6 +90,16 @@ export function getDatabaseConnectionMetadata(): {
   };
 }
 
+export function isDatabaseConfigured(): boolean {
+  const databaseUrl = process.env.DATABASE_URL?.trim();
+  if (databaseUrl && /^postgres(ql)?:\/\//i.test(databaseUrl)) {
+    return true;
+  }
+  return Boolean(
+    process.env.SQL_HOST?.trim() && process.env.SQL_DB_NAME?.trim()
+  );
+}
+
 export function assertDatabaseConfigured(): void {
   const databaseUrl = process.env.DATABASE_URL?.trim();
   if (databaseUrl) {

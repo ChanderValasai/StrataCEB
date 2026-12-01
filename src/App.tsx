@@ -8,21 +8,8 @@ import { AdminDashboard } from './components/AdminDashboard';
 import { EcoEarthStoryPage } from './components/EcoEarthStoryPage';
 import { PublicSite } from './components/PublicSite';
 import { SeoHead } from './components/SeoHead';
+import { DEFAULT_PUBLIC_SITE_BUNDLE } from './data/defaultSiteData';
 import type { PublicSiteBundle } from './types/limestone';
-
-const EMPTY_BUNDLE: PublicSiteBundle = {
-  settings: null,
-  categories: [],
-  products: [],
-  rawMaterials: [],
-  processSteps: [],
-  qualityTests: [],
-  labReports: [],
-  projects: [],
-  gallery: [],
-  faqs: [],
-  news: [],
-};
 
 type ViewMode = 'public' | 'story' | 'admin';
 
@@ -36,62 +23,22 @@ export default function App() {
   const [viewMode, setViewMode] = useState<ViewMode>(() =>
     resolveViewModeFromPath(window.location.pathname)
   );
-  const [siteData, setSiteData] = useState<PublicSiteBundle>(EMPTY_BUNDLE);
-  const [loading, setLoading] = useState<boolean>(true);
-  const [error, setError] = useState<string | null>(null);
+  const [siteData, setSiteData] = useState<PublicSiteBundle>(
+    DEFAULT_PUBLIC_SITE_BUNDLE
+  );
 
   const fetchSiteData = useCallback(async () => {
-    setLoading(true);
-    setError(null);
     try {
       const res = await fetch('/api/site-data');
-      const rawText = await res.text();
-      let parsed: (PublicSiteBundle & { error?: string }) | null = null;
-
-      if (rawText) {
-        try {
-          parsed = JSON.parse(rawText);
-        } catch {
-          parsed = null;
-        }
-      }
-
       if (!res.ok) {
-        const detail =
-          parsed?.error ||
-          rawText
-            .replace(/<[^>]+>/g, ' ')
-            .replace(/\s+/g, ' ')
-            .trim()
-            .slice(0, 220) ||
-          res.statusText ||
-          'Failed to load website data.';
-        const fullMessage = `HTTP ${res.status}${res.statusText ? ` ${res.statusText}` : ''}: ${detail}`;
-        console.error('[Lime Stone] GET /api/site-data failed:', {
-          url: '/api/site-data',
-          status: res.status,
-          statusText: res.statusText,
-          error: detail,
-          body: parsed ?? rawText,
-        });
-        throw new Error(fullMessage);
+        return;
       }
-
-      if (!parsed) {
-        const invalidMsg =
-          'HTTP 200: Server returned an empty or non-JSON response for /api/site-data.';
-        console.error('[Lime Stone] Invalid /api/site-data response:', rawText);
-        throw new Error(invalidMsg);
+      const parsed = (await res.json().catch(() => null)) as PublicSiteBundle | null;
+      if (parsed && Array.isArray(parsed.products) && parsed.products.length > 0) {
+        setSiteData(parsed);
       }
-
-      setSiteData(parsed);
-    } catch (err: unknown) {
-      const message =
-        err instanceof Error ? err.message : 'Unable to reach Lime Stone server.';
-      console.error('[Lime Stone] Failed to load website data:', err);
-      setError(message);
-    } finally {
-      setLoading(false);
+    } catch {
+      // Keep built-in DEFAULT_PUBLIC_SITE_BUNDLE rendered when API/DB is not connected
     }
   }, []);
 
@@ -146,8 +93,8 @@ export default function App() {
       ) : (
         <PublicSite
           data={siteData}
-          loading={loading}
-          error={error}
+          loading={false}
+          error={null}
           onRetry={fetchSiteData}
           onOpenAdmin={() => navigateTo('admin')}
           onOpenStory={() => navigateTo('story')}

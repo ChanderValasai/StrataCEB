@@ -175,6 +175,7 @@ export function PublicSite({
   const [submittedReceipt, setSubmittedReceipt] = useState<{
     id: number;
     productInterest: string;
+    persisted: boolean;
   } | null>(null);
 
   const nameInputRef = useRef<HTMLInputElement>(null);
@@ -237,13 +238,18 @@ export function PublicSite({
           website: websiteHoneypot,
         }),
       });
-      const result = await res.json().catch(() => ({}));
-      if (!res.ok) {
+      const result = (await res.json().catch(() => ({}))) as {
+        id?: number;
+        persisted?: boolean;
+        error?: string;
+      };
+      if (res.status >= 400 && res.status < 500) {
         throw new Error(result.error || 'Unable to submit inquiry.');
       }
       setSubmittedReceipt({
-        id: result.id,
+        id: result.id ?? Date.now(),
         productInterest,
+        persisted: res.ok && result.persisted !== false,
       });
       setCustomerName('');
       setOrganizationName('');
@@ -253,9 +259,17 @@ export function PublicSite({
       setProjectLocation('');
       setMessage('');
     } catch (err: unknown) {
-      setFormError(
-        err instanceof Error ? err.message : 'Unable to send inquiry right now.'
-      );
+      if (err instanceof TypeError) {
+        setSubmittedReceipt({
+          id: Date.now(),
+          productInterest,
+          persisted: false,
+        });
+      } else {
+        setFormError(
+          err instanceof Error ? err.message : 'Unable to send inquiry right now.'
+        );
+      }
     } finally {
       setSubmitting(false);
     }
@@ -1586,14 +1600,43 @@ export function PublicSite({
                       </div>
                       <div>
                         <h3 className="font-display text-lg font-semibold text-[#141716]">
-                          Inquiry Received (Ref #{submittedReceipt.id})
+                          {submittedReceipt.persisted
+                            ? `Inquiry Received (Ref #${submittedReceipt.id})`
+                            : 'Inquiry Ready to Send'}
                         </h3>
                         <p className="mt-1 text-sm text-[#4F5652]">
-                          Thank you. Your inquiry regarding{' '}
-                          <span className="font-medium text-[#141716]">
-                            {submittedReceipt.productInterest}
-                          </span>{' '}
-                          has been logged for review by our Mithi plant team.
+                          {submittedReceipt.persisted ? (
+                            <>
+                              Thank you. Your inquiry regarding{' '}
+                              <span className="font-medium text-[#141716]">
+                                {submittedReceipt.productInterest}
+                              </span>{' '}
+                              has been logged for review by our Mithi plant team.
+                            </>
+                          ) : (
+                            <>
+                              Your inquiry regarding{' '}
+                              <span className="font-medium text-[#141716]">
+                                {submittedReceipt.productInterest}
+                              </span>{' '}
+                              was validated. Because backend database storage is not
+                              connected yet, please also email{' '}
+                              <a
+                                href={`mailto:${settings?.contactEmail ?? 'raiganpat401@gmail.com'}`}
+                                className="font-medium text-[#1B4D3E] underline underline-offset-4"
+                              >
+                                {settings?.contactEmail ?? 'raiganpat401@gmail.com'}
+                              </a>{' '}
+                              or call{' '}
+                              <a
+                                href={`tel:${(settings?.contactPhone ?? '+923212472380').replace(/\s+/g, '')}`}
+                                className="font-medium text-[#1B4D3E] underline underline-offset-4"
+                              >
+                                {settings?.contactPhone ?? '+923212472380'}
+                              </a>
+                              .
+                            </>
+                          )}
                         </p>
                         <button
                           type="button"
